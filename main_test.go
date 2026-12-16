@@ -1,8 +1,11 @@
 package main
 
 import (
+	"strconv"
+	"strings"
 	"testing"
 
+	"github.com/goravel/framework/support"
 	"github.com/goravel/framework/support/file"
 	"github.com/goravel/framework/support/path"
 	"github.com/stretchr/testify/suite"
@@ -441,7 +444,7 @@ func (s *MainTestSuite) TestPackageInstall_View() {
 func (s *MainTestSuite) TestPackageInstall_DBDrivers() {
 	s.NoError(facades.Artisan().Call("package:install DB --default"))
 
-	s.NoError(facades.Artisan().Call("package:install github.com/goravel/mysql"))
+	s.installDriver("github.com/goravel/mysql")
 	s.True(file.Contains(path.Bootstrap("providers.go"), "&mysql.ServiceProvider{},"))
 	s.True(file.Contains(path.Config("database.go"), "mysql"))
 
@@ -449,7 +452,7 @@ func (s *MainTestSuite) TestPackageInstall_DBDrivers() {
 	s.False(file.Contains(path.Bootstrap("providers.go"), "&mysql.ServiceProvider{},"))
 	s.False(file.Contains(path.Config("database.go"), "mysql"))
 
-	s.NoError(facades.Artisan().Call("package:install github.com/goravel/sqlserver"))
+	s.installDriver("github.com/goravel/sqlserver")
 	s.True(file.Contains(path.Bootstrap("providers.go"), "&sqlserver.ServiceProvider{},"))
 	s.True(file.Contains(path.Config("database.go"), "sqlserver"))
 
@@ -457,7 +460,7 @@ func (s *MainTestSuite) TestPackageInstall_DBDrivers() {
 	s.False(file.Contains(path.Bootstrap("providers.go"), "&sqlserver.ServiceProvider{},"))
 	s.False(file.Contains(path.Config("database.go"), "sqlserver"))
 
-	s.NoError(facades.Artisan().Call("package:install github.com/goravel/sqlite"))
+	s.installDriver("github.com/goravel/sqlite")
 	s.True(file.Contains(path.Bootstrap("providers.go"), "&sqlite.ServiceProvider{},"))
 	s.True(file.Contains(path.Config("database.go"), "sqlite"))
 
@@ -469,7 +472,7 @@ func (s *MainTestSuite) TestPackageInstall_DBDrivers() {
 func (s *MainTestSuite) TestPackageInstall_FilesystemDrivers() {
 	s.NoError(facades.Artisan().Call("package:install Storage --default"))
 
-	s.NoError(facades.Artisan().Call("package:install github.com/goravel/s3"))
+	s.installDriver("github.com/goravel/s3")
 	s.True(file.Contains(path.Bootstrap("providers.go"), "&s3.ServiceProvider{},"))
 	s.True(file.Contains(path.Config("filesystems.go"), "s3"))
 
@@ -477,7 +480,7 @@ func (s *MainTestSuite) TestPackageInstall_FilesystemDrivers() {
 	s.False(file.Contains(path.Bootstrap("providers.go"), "&s3.ServiceProvider{},"))
 	s.False(file.Contains(path.Config("filesystems.go"), "s3"))
 
-	s.NoError(facades.Artisan().Call("package:install github.com/goravel/oss"))
+	s.installDriver("github.com/goravel/oss")
 	s.True(file.Contains(path.Bootstrap("providers.go"), "&oss.ServiceProvider{},"))
 	s.True(file.Contains(path.Config("filesystems.go"), "oss"))
 
@@ -485,7 +488,7 @@ func (s *MainTestSuite) TestPackageInstall_FilesystemDrivers() {
 	s.False(file.Contains(path.Bootstrap("providers.go"), "&oss.ServiceProvider{},"))
 	s.False(file.Contains(path.Config("filesystems.go"), "oss"))
 
-	s.NoError(facades.Artisan().Call("package:install github.com/goravel/cos"))
+	s.installDriver("github.com/goravel/cos")
 	s.True(file.Contains(path.Bootstrap("providers.go"), "&cos.ServiceProvider{},"))
 	s.True(file.Contains(path.Config("filesystems.go"), "cos"))
 
@@ -493,7 +496,7 @@ func (s *MainTestSuite) TestPackageInstall_FilesystemDrivers() {
 	s.False(file.Contains(path.Bootstrap("providers.go"), "&cos.ServiceProvider{},"))
 	s.False(file.Contains(path.Config("filesystems.go"), "cos"))
 
-	s.NoError(facades.Artisan().Call("package:install github.com/goravel/minio"))
+	s.installDriver("github.com/goravel/minio")
 	s.True(file.Contains(path.Bootstrap("providers.go"), "&minio.ServiceProvider{},"))
 	s.True(file.Contains(path.Config("filesystems.go"), "minio"))
 
@@ -507,7 +510,7 @@ func (s *MainTestSuite) TestPackageInstall_CacheDrivers() {
 	s.NoError(facades.Artisan().Call("package:install Session --default"))
 	s.NoError(facades.Artisan().Call("package:install Queue --default"))
 
-	s.NoError(facades.Artisan().Call("package:install github.com/goravel/redis"))
+	s.installDriver("github.com/goravel/redis")
 	s.True(file.Contains(path.Bootstrap("providers.go"), "&redis.ServiceProvider{},"))
 	s.True(file.Contains(path.Config("cache.go"), "redis"))
 	s.True(file.Contains(path.Config("database.go"), "redis"))
@@ -520,4 +523,45 @@ func (s *MainTestSuite) TestPackageInstall_CacheDrivers() {
 	s.False(file.Contains(path.Config("database.go"), "redis"))
 	s.False(file.Contains(path.Config("queue.go"), "redis"))
 	s.False(file.Contains(path.Config("session.go"), "redis"))
+}
+
+// installDriver pins pkg to the framework's release line, because package:install
+// only resolves that line for the drivers a facade declares, not for a named
+// package. The branch ref, v1.17.x for a v1.17 line, covers drivers with no
+// release tag on the line yet.
+//
+// The ref is picked with go list because package:install prints a failed install
+// and still returns nil, so its own error tells us nothing.
+func (s *MainTestSuite) installDriver(pkg string) {
+	line := releaseLine(support.Version)
+	s.Require().NotEmpty(line, "framework version %q has no release line", support.Version)
+
+	var tried []string
+	for _, ref := range []string{line, line + ".x"} {
+		tried = append(tried, ref)
+		if !facades.Process().Run("go", "list", "-m", pkg+"@"+ref).Failed() {
+			s.NoError(facades.Artisan().Call("package:install " + pkg + "@" + ref))
+			return
+		}
+	}
+
+	s.FailNow("install " + pkg + " on the framework release line: no ref resolved, tried " + strings.Join(tried, ", "))
+}
+
+// releaseLine turns a framework version into its minor line, v1.17.5 into v1.17.
+func releaseLine(version string) string {
+	major, rest, ok := strings.Cut(strings.TrimPrefix(version, "v"), ".")
+	if !ok {
+		return ""
+	}
+
+	minor, _, _ := strings.Cut(rest, ".")
+	if _, err := strconv.Atoi(major); err != nil {
+		return ""
+	}
+	if _, err := strconv.Atoi(minor); err != nil {
+		return ""
+	}
+
+	return "v" + major + "." + minor
 }
