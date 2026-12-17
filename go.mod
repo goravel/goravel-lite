@@ -3,7 +3,7 @@ module goravel
 go 1.25.0
 
 require (
-	github.com/goravel/framework v1.18.1
+	github.com/goravel/framework v1.18.2-0.20261216074556-8e0824f52104
 	github.com/stretchr/testify v1.11.1
 )
 
