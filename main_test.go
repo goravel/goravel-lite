@@ -2,10 +2,12 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/goravel/framework/support/file"
@@ -44,6 +46,37 @@ func (s *MainTestSuite) SetupTest() {
 	if s.restoreErr != nil {
 		s.T().Skipf("workspace restore failed in a previous test: %v", s.restoreErr)
 	}
+
+	s.pinFramework()
+}
+
+func (s *MainTestSuite) pinFramework() {
+	content, err := os.ReadFile("go.mod")
+	s.Require().NoError(err, "read go.mod")
+
+	var version string
+	for _, line := range strings.Split(string(content), "\n") {
+		fields := strings.Fields(line)
+		switch {
+		case len(fields) >= 2 && fields[0] == "github.com/goravel/framework":
+			version = fields[1]
+		case len(fields) >= 3 && fields[0] == "require" && fields[1] == "github.com/goravel/framework":
+			version = fields[2]
+		}
+		if version != "" {
+			break
+		}
+	}
+	s.Require().NotEmpty(version, "go.mod must require github.com/goravel/framework")
+
+	goMod, err := os.OpenFile("go.mod", os.O_APPEND|os.O_WRONLY, 0)
+	s.Require().NoError(err, "open go.mod")
+	defer func() {
+		s.NoError(goMod.Close())
+	}()
+
+	_, err = fmt.Fprintf(goMod, "\nreplace github.com/goravel/framework => github.com/goravel/framework %s\n", version)
+	s.Require().NoError(err, "write framework replace")
 }
 
 func (s *MainTestSuite) TearDownTest() {
@@ -76,17 +109,20 @@ func (s *MainTestSuite) TestPackageInstall_All() {
 
 	s.uninstallPackages(
 		"AI",
+		"Broadcast",
 		"Auth",
 		"Testing",
 		"Grpc",
-		"Hash",
 		"Route",
+		"Hash",
 		"Http",
+		"Vite",
 		"View",
 		"Session",
 		"Storage",
 		"Validation",
 		"Lang",
+		"Notification",
 		"Mail",
 		"Crypt",
 		"RateLimiter",
@@ -126,6 +162,25 @@ func (s *MainTestSuite) TestPackageInstall_Auth() {
 	s.NoFileExists(path.Facade("auth.go"))
 	s.NoFileExists(path.Config("auth.go"))
 	s.False(file.Contains(path.Bootstrap("providers.go"), "&auth.ServiceProvider{},"))
+}
+
+func (s *MainTestSuite) TestPackageInstall_Broadcast() {
+	s.NoError(facades.Artisan().Call("package:install Broadcast --default --dev"))
+	s.FileExists(path.Facade("broadcast.go"))
+	s.FileExists(path.Config("broadcasting.go"))
+	s.True(file.Contains(path.Bootstrap("providers.go"), "&broadcasting.ServiceProvider{},"))
+	s.True(file.Contains(path.Base(".env.example"), `
+BROADCAST_CONNECTION=log
+PUSHER_APP_KEY=
+PUSHER_APP_SECRET=
+PUSHER_APP_ID=
+PUSHER_HOST=
+`))
+
+	s.NoError(facades.Artisan().Call("package:uninstall Broadcast"))
+	s.NoFileExists(path.Facade("broadcast.go"))
+	s.NoFileExists(path.Config("broadcasting.go"))
+	s.False(file.Contains(path.Bootstrap("providers.go"), "&broadcasting.ServiceProvider{},"))
 }
 
 func (s *MainTestSuite) TestPackageInstall_Cache() {
@@ -280,6 +335,17 @@ MAIL_FROM_NAME=
 	s.NoFileExists(path.Config("mail.go"))
 	s.NoFileExists(path.Route("mail.go"))
 	s.False(file.Contains(path.Bootstrap("providers.go"), "&mail.ServiceProvider{},"))
+}
+
+func (s *MainTestSuite) TestPackageInstall_Notification() {
+	s.NoError(facades.Artisan().Call("package:install Notification --default --dev"))
+	s.FileExists(path.Facade("notification.go"))
+	s.NoFileExists(path.Config("notification.go"))
+	s.True(file.Contains(path.Bootstrap("providers.go"), "&notification.ServiceProvider{},"))
+
+	s.NoError(facades.Artisan().Call("package:uninstall Notification"))
+	s.NoFileExists(path.Facade("notification.go"))
+	s.False(file.Contains(path.Bootstrap("providers.go"), "&notification.ServiceProvider{},"))
 }
 
 func (s *MainTestSuite) TestPackageInstall_Orm() {
@@ -477,6 +543,18 @@ func (s *MainTestSuite) TestPackageInstall_Validation() {
 	s.NoError(facades.Artisan().Call("package:uninstall Validation"))
 	s.False(file.Contains(path.Bootstrap("providers.go"), "&validation.ServiceProvider{},"))
 	s.NoFileExists(path.Facade("validation.go"))
+}
+
+func (s *MainTestSuite) TestPackageInstall_Vite() {
+	s.NoError(facades.Artisan().Call("package:install Vite --default --dev"))
+	s.FileExists(path.Facade("vite.go"))
+	s.FileExists(path.Config("vite.go"))
+	s.True(file.Contains(path.Bootstrap("providers.go"), "&vite.ServiceProvider{},"))
+
+	s.NoError(facades.Artisan().Call("package:uninstall Vite"))
+	s.NoFileExists(path.Facade("vite.go"))
+	s.NoFileExists(path.Config("vite.go"))
+	s.False(file.Contains(path.Bootstrap("providers.go"), "&vite.ServiceProvider{},"))
 }
 
 func (s *MainTestSuite) TestPackageInstall_View() {
